@@ -31,9 +31,14 @@ Route::middleware(Peran::class . ':admin')->prefix('admin')->group(function () {
     Route::get('/', [A::class, 'dashboard']);
     Route::get('/survei/buat', [A::class, 'buat']);
     Route::post('/survei', [A::class, 'simpan']);
+    Route::get('/survei/{id}/edit', [A::class, 'edit']);
+    Route::post('/survei/{id}/update', [A::class, 'update']);
+    Route::post('/survei/{id}/duplikat', [A::class, 'duplikat']);
     Route::post('/survei/{id}/aktif', [A::class, 'aktif']);
     Route::post('/survei/{id}/hapus', [A::class, 'hapus']);
     Route::get('/survei/{id}/jawaban', [A::class, 'jawaban']);
+    Route::get('/survei/{id}/export', [A::class, 'exportExcel']);
+    Route::get('/export-excel', [A::class, 'exportSemuaExcel']);
     Route::get('/akun', [A::class, 'akun']);
     Route::post('/akun', [A::class, 'simpanAkun']);
     Route::post('/akun/{id}/hapus', [A::class, 'hapusAkun']);

@@ -39,13 +39,14 @@ const Nav = ({ user, active }) => h`
       <img src=${'/images/logo_sytik.svg'} alt="Logo SyTIK" style="height: 64px; width: auto; object-fit: contain; display: block;" />
     </a>
     <nav class="menu">
-      ${!user ? h`<a href="/">Mahasiswa</a><a href="/dosen/login">Dosen</a><a href="/admin/login">Admin</a>`
+      ${!user
+        ? (D?.role === 'admin' ? null : h`<a href="/">Mahasiswa</a><a href="/dosen/login">Dosen</a> `)
         : user.peran === 'admin' ? h`<a class=${active === 'dash' ? 'on' : ''} href="/admin">Dasbor</a><a class=${active === 'buat' ? 'on' : ''} href="/admin/survei/buat">Buat survei</a><a class=${active === 'akun' ? 'on' : ''} href="/admin/akun">Akun responden</a>`
-        : h`<a class=${active === 'dash' ? 'on' : ''} href="/dashboard">Survei saya</a><a href="#">Panduan pengisian</a><a href="#">Bantuan</a>`}
+        : h`<a class=${active === 'dash' ? 'on' : ''} href="/dashboard">Survei saya</a>`}
       ${user
         ? h`<${Badge}>${user.peran === 'admin' ? 'Admin' : user.peran === 'dosen' ? 'Dosen' : 'Mahasiswa'} · ${user.nama}<//>
             <a href="#" onClick=${async e => { e.preventDefault(); const r = await api('/keluar'); location.href = r.redirect; }}>Keluar</a>`
-        : h`<${Badge}>Portal responden<//>`}
+        : h`<${Badge}>${D?.role === 'admin' ? 'Portal admin' : 'Portal responden'}<//>`}
     </nav>
   </div></header>`;
 

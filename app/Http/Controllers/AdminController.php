@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Respon;
 use App\Models\Survey;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -24,25 +25,59 @@ class AdminController extends Controller
 
     public function dashboard()
     {
-        $surveys = Survey::withCount(['questions', 'responses as terkirim' => fn ($q) => $q->whereNotNull('dikirim_at')])
-            ->latest()->get()->map(fn ($s) => [
-                'id' => $s->id, 'judul' => $s->judul, 'periode' => $s->periode(), 'untuk' => $s->untukLabel(),
-                'aktif' => $s->aktif, 'pertanyaan' => $s->questions_count, 'terkirim' => $s->terkirim,
-            ]);
-        return view('admin.dashboard', ['data' => ['user' => $this->profil(), 'surveys' => $surveys, 'stat' => [
-            'survei' => $surveys->count(),
-            'mahasiswa' => User::where('role', 'mahasiswa')->count(),
-            'dosen' => User::where('role', 'dosen')->count(),
-            'terkirim' => Respon::whereNotNull('dikirim_at')->count(),
-        ]]]);
+        $totalMhs = User::where('role', 'mahasiswa')->count();
+        $totalDosen = User::where('role', 'dosen')->count();
+
+        $surveys = Survey::with('questions:id,survey_id,bagian')
+            ->withCount(['questions', 'responses as terkirim' => fn ($q) => $q->whereNotNull('dikirim_at')])
+            ->latest()->get()->map(function ($s) use ($totalMhs, $totalDosen) {
+                $mhsSudah = Respon::where('survey_id', $s->id)
+                    ->whereNotNull('dikirim_at')
+                    ->whereHas('user', fn ($q) => $q->where('role', 'mahasiswa'))
+                    ->count();
+
+                $mhsTarget = $s->untuk === 'dosen' ? 0 : $totalMhs;
+                $mhsBelum = max(0, $mhsTarget - $mhsSudah);
+                $persenMhs = $mhsTarget > 0 ? round(($mhsSudah / $mhsTarget) * 100, 1) : 0;
+
+                $tema = $s->questions->pluck('bagian')->filter()->unique()->values();
+
+                return [
+                    'id' => $s->id,
+                    'judul' => $s->judul,
+                    'periode' => $s->periode(),
+                    'untuk' => $s->untukLabel(),
+                    'untukKode' => $s->untuk,
+                    'aktif' => $s->aktif,
+                    'pertanyaan' => $s->questions_count,
+                    'terkirim' => $s->terkirim,
+                    'tema' => $tema,
+                    'mhsTarget' => $mhsTarget,
+                    'mhsSudah' => $mhsSudah,
+                    'mhsBelum' => $mhsBelum,
+                    'persenMhs' => $persenMhs,
+                    'dosenTotal' => $totalDosen,
+                ];
+            });
+
+        return view('admin.dashboard', ['data' => [
+            'user' => $this->profil(),
+            'surveys' => $surveys,
+            'stat' => [
+                'survei' => $surveys->count(),
+                'mahasiswa' => $totalMhs,
+                'dosen' => $totalDosen,
+                'terkirim' => Respon::whereNotNull('dikirim_at')->count(),
+            ],
+        ]]);
     }
 
     public function buat()
     {
-        return view('admin.buat', ['data' => ['user' => $this->profil(), 'hariIni' => now()->toDateString()]]);
+        return view('admin.buat', ['data' => ['user' => $this->profil(), 'hariIni' => now()->toDateString(), 'survey' => null]]);
     }
 
-    public function simpan(Request $r)
+    private function validasiSurvei(Request $r)
     {
         $v = Validator::make($r->all(), [
             'judul' => 'required|string|max:150', 'deskripsi' => 'nullable|string|max:1000',
@@ -53,7 +88,7 @@ class AdminController extends Controller
             'pertanyaan.*.tipe' => 'required|in:skala,pilihan,teks', 'pertanyaan.*.untuk' => 'required|in:semua,mahasiswa,dosen',
             'pertanyaan.*.wajib' => 'boolean', 'pertanyaan.*.opsi' => 'nullable|array',
         ], [], ['judul' => 'Judul', 'mulai' => 'Tanggal mulai', 'batas' => 'Batas akhir',
-            'pertanyaan.*.teks' => 'Teks pertanyaan', 'pertanyaan.*.bagian' => 'Nama bagian']);
+            'pertanyaan.*.teks' => 'Teks pertanyaan', 'pertanyaan.*.bagian' => 'Nama tema/bagian']);
         if ($v->fails()) return response()->json(['error' => $v->errors()->first()], 422);
 
         foreach ($r->input('pertanyaan') as $i => $q) {
@@ -62,6 +97,12 @@ class AdminController extends Controller
                 return response()->json(['error' => 'Pertanyaan ' . ($i + 1) . ' bertipe pilihan, isi minimal 2 opsi.'], 422);
             }
         }
+        return null;
+    }
+
+    public function simpan(Request $r)
+    {
+        if ($err = $this->validasiSurvei($r)) return $err;
 
         DB::transaction(function () use ($r) {
             $s = Survey::create($r->only('judul', 'deskripsi', 'mulai', 'batas', 'untuk') + ['aktif' => true]);
@@ -74,6 +115,80 @@ class AdminController extends Controller
             }
         });
         return response()->json(['redirect' => url('/admin')]);
+    }
+
+    public function edit($id)
+    {
+        $s = Survey::with('questions')->findOrFail($id);
+        return view('admin.buat', ['data' => [
+            'user' => $this->profil(),
+            'hariIni' => now()->toDateString(),
+            'survey' => [
+                'id' => $s->id,
+                'judul' => $s->judul,
+                'deskripsi' => $s->deskripsi ?? '',
+                'mulai' => Carbon::parse($s->mulai)->toDateString(),
+                'batas' => Carbon::parse($s->batas)->toDateString(),
+                'untuk' => $s->untuk,
+                'pertanyaan' => $s->questions->map(fn ($q) => [
+                    'id' => $q->id,
+                    'bagian' => $q->bagian,
+                    'teks' => $q->teks,
+                    'tipe' => $q->tipe,
+                    'opsi' => is_array($q->opsi) ? implode("\n", $q->opsi) : '',
+                    'wajib' => (bool) $q->wajib,
+                    'untuk' => $q->untuk,
+                ])->values(),
+            ],
+        ]]);
+    }
+
+    public function update(Request $r, $id)
+    {
+        if ($err = $this->validasiSurvei($r)) return $err;
+        $s = Survey::findOrFail($id);
+
+        DB::transaction(function () use ($r, $s) {
+            $s->update($r->only('judul', 'deskripsi', 'mulai', 'batas', 'untuk'));
+            $keepIds = collect($r->input('pertanyaan'))->pluck('id')->filter()->values();
+            $s->questions()->whereNotIn('id', $keepIds)->delete();
+
+            foreach ($r->input('pertanyaan') as $i => $q) {
+                $payload = [
+                    'bagian' => $q['bagian'], 'urutan' => $i + 1, 'teks' => $q['teks'], 'tipe' => $q['tipe'],
+                    'opsi' => $q['tipe'] === 'pilihan' ? array_values(array_filter(array_map('trim', $q['opsi']))) : null,
+                    'wajib' => (bool) ($q['wajib'] ?? true), 'untuk' => $q['untuk'],
+                ];
+                if (!empty($q['id'])) {
+                    $s->questions()->where('id', $q['id'])->update($payload);
+                } else {
+                    $s->questions()->create($payload);
+                }
+            }
+        });
+        return response()->json(['redirect' => url('/admin')]);
+    }
+
+    public function duplikat($id)
+    {
+        $asal = Survey::with('questions')->findOrFail($id);
+        DB::transaction(function () use ($asal) {
+            $baru = Survey::create([
+                'judul' => Str::limit($asal->judul . ' (Salinan)', 150, ''),
+                'deskripsi' => $asal->deskripsi,
+                'mulai' => now()->toDateString(),
+                'batas' => now()->addDays(30)->toDateString(),
+                'untuk' => $asal->untuk,
+                'aktif' => true,
+            ]);
+            foreach ($asal->questions as $i => $q) {
+                $baru->questions()->create([
+                    'bagian' => $q->bagian, 'urutan' => $i + 1, 'teks' => $q->teks, 'tipe' => $q->tipe,
+                    'opsi' => $q->opsi, 'wajib' => $q->wajib, 'untuk' => $q->untuk,
+                ]);
+            }
+        });
+        return response()->json(['ok' => true]);
     }
 
     public function aktif($id)
@@ -108,6 +223,176 @@ class AdminController extends Controller
         ]]);
     }
 
+    private function xmlEsc($v): string
+    {
+        $clean = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', (string) $v);
+        return htmlspecialchars($clean, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+    }
+
+    private function xmlRow(array $cells, string $style = ''): string
+    {
+        $st = $style ? ' ss:StyleID="' . $style . '"' : '';
+        $out = '<Row>';
+        foreach ($cells as $c) {
+            if (is_array($c)) {
+                [$val, $type, $cellStyle] = [$c[0] ?? '', $c[1] ?? 'String', $c[2] ?? $style];
+                $cs = $cellStyle ? ' ss:StyleID="' . $cellStyle . '"' : '';
+                $out .= '<Cell' . $cs . '><Data ss:Type="' . $type . '">' . $this->xmlEsc($val) . '</Data></Cell>';
+            } else {
+                $out .= '<Cell' . $st . '><Data ss:Type="String">' . $this->xmlEsc($c) . '</Data></Cell>';
+            }
+        }
+        return $out . "</Row>\n";
+    }
+
+    private function excelWorkbook(array $sheets): string
+    {
+        $xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<?mso-application progid=\"Excel.Sheet\"?>\n"
+            . "<Workbook xmlns=\"urn:schemas-microsoft-com:office:spreadsheet\" xmlns:o=\"urn:schemas-microsoft-com:office:office\" "
+            . "xmlns:x=\"urn:schemas-microsoft-com:office:excel\" xmlns:ss=\"urn:schemas-microsoft-com:office:spreadsheet\">\n"
+            . "<Styles>\n"
+            . "<Style ss:ID=\"Default\" ss:Name=\"Normal\"><Alignment ss:Vertical=\"Center\" ss:WrapText=\"1\"/><Font ss:FontName=\"Calibri\" ss:Size=\"11\"/></Style>\n"
+            . "<Style ss:ID=\"Title\"><Font ss:FontName=\"Calibri\" ss:Size=\"13\" ss:Bold=\"1\" ss:Color=\"#1E1B4B\"/></Style>\n"
+            . "<Style ss:ID=\"Header\"><Alignment ss:Vertical=\"Center\" ss:WrapText=\"1\"/><Font ss:FontName=\"Calibri\" ss:Size=\"11\" ss:Bold=\"1\" ss:Color=\"#FFFFFF\"/><Interior ss:Color=\"#5B3FD1\" ss:Pattern=\"Solid\"/></Style>\n"
+            . "</Styles>\n";
+
+        foreach ($sheets as $name => $rows) {
+            $safeName = Str::limit(preg_replace('/[:\\\\\/\?\*\[\]]/', '', $name), 31, '');
+            $xml .= '<Worksheet ss:Name="' . $this->xmlEsc($safeName) . "\"><Table>\n" . implode('', $rows) . "</Table></Worksheet>\n";
+        }
+        return $xml . '</Workbook>';
+    }
+
+    public function exportExcel($id)
+    {
+        $s = Survey::with('questions')->findOrFail($id);
+        $resps = Respon::with('user')->where('survey_id', $id)->whereNotNull('dikirim_at')->orderBy('dikirim_at')->get();
+        $targetRoles = $s->untuk === 'semua' ? ['mahasiswa', 'dosen'] : [$s->untuk];
+        $belumUsers = User::whereIn('role', $targetRoles)->whereNotIn('id', $resps->pluck('user_id'))->orderBy('role')->orderBy('name')->get();
+
+        $totalMhs = User::where('role', 'mahasiswa')->count();
+        $mhsSudah = $resps->filter(fn ($r) => $r->user?->role === 'mahasiswa')->count();
+        $mhsBelum = $s->untuk === 'dosen' ? 0 : max(0, $totalMhs - $mhsSudah);
+
+        // Sheet 1: Ringkasan & Partisipasi
+        $sheet1 = [
+            $this->xmlRow([[$s->judul, 'String', 'Title']]),
+            $this->xmlRow(['Periode', $s->periode()]),
+            $this->xmlRow(['Sasaran Responden', $s->untukLabel()]),
+            $this->xmlRow(['Status Survei', $s->aktif ? 'Aktif' : 'Ditutup']),
+            $this->xmlRow([]),
+            $this->xmlRow(['Keterangan Partisipasi Mahasiswa', 'Jumlah'], 'Header'),
+            $this->xmlRow(['Total Mahasiswa Terdaftar', [$totalMhs, 'Number', '']]),
+            $this->xmlRow(['Mahasiswa Sudah Mengisi', [$mhsSudah, 'Number', '']]),
+            $this->xmlRow(['Mahasiswa Belum Mengisi', [$mhsBelum, 'Number', '']]),
+            $this->xmlRow(['Total Semua Responden Terkirim', [$resps->count(), 'Number', '']]),
+            $this->xmlRow([]),
+            $this->xmlRow(['No', 'Tema / Bagian', 'Pertanyaan', 'Tipe', 'Target', 'Rata-rata Skor (Skala 1-5)'], 'Header'),
+        ];
+
+        foreach ($s->questions as $idx => $q) {
+            $avg = '-';
+            if ($q->tipe === 'skala') {
+                $vals = $resps->map(fn ($r) => ($r->jawaban ?? [])[$q->id] ?? null)->filter(fn ($v) => is_numeric($v));
+                if ($vals->count() > 0) $avg = round($vals->avg(), 2);
+            }
+            $sheet1[] = $this->xmlRow([
+                [$idx + 1, 'Number', ''],
+                $q->bagian,
+                $q->teks,
+                $q->tipe,
+                $q->untuk,
+                is_numeric($avg) ? [$avg, 'Number', ''] : $avg,
+            ]);
+        }
+
+        // Sheet 2: Jawaban Responden
+        $header2 = ['No', 'NIM / NIP', 'Nama Responden', 'Peran', 'Waktu Kirim'];
+        foreach ($s->questions as $q) {
+            $header2[] = '[' . $q->bagian . '] ' . $q->teks;
+        }
+        $sheet2 = [$this->xmlRow($header2, 'Header')];
+        foreach ($resps as $i => $r) {
+            $ans = $r->jawaban ?? [];
+            $row = [
+                [$i + 1, 'Number', ''],
+                [$r->user?->identifier ?? '-', 'String', ''],
+                $r->user?->name ?? '-',
+                $r->user?->role ?? '-',
+                $this->fmt($r->dikirim_at),
+            ];
+            foreach ($s->questions as $q) {
+                $val = $ans[$q->id] ?? '';
+                if (is_array($val)) $val = implode(', ', $val);
+                $row[] = $q->tipe === 'skala' && is_numeric($val) ? [(float) $val, 'Number', ''] : (string) $val;
+            }
+            $sheet2[] = $this->xmlRow($row);
+        }
+
+        // Sheet 3: Belum Mengisi
+        $sheet3 = [$this->xmlRow(['No', 'NIM / NIP', 'Nama Lengkap', 'Peran'], 'Header')];
+        foreach ($belumUsers as $i => $u) {
+            $sheet3[] = $this->xmlRow([
+                [$i + 1, 'Number', ''],
+                [$u->identifier, 'String', ''],
+                $u->name,
+                $u->role,
+            ]);
+        }
+
+        $xml = $this->excelWorkbook([
+            'Ringkasan & Partisipasi' => $sheet1,
+            'Jawaban Responden' => $sheet2,
+            'Belum Mengisi' => $sheet3,
+        ]);
+
+        $filename = 'survei-' . Str::slug($s->judul) . '-' . now()->format('Ymd') . '.xls';
+        return response($xml, 200, [
+            'Content-Type' => 'application/vnd.ms-excel; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
+        ]);
+    }
+
+    public function exportSemuaExcel()
+    {
+        $totalMhs = User::where('role', 'mahasiswa')->count();
+        $rows = [
+            $this->xmlRow([['Rekap Partisipasi Survei SyTIK PNL', 'String', 'Title']]),
+            $this->xmlRow(['Tanggal Unduh', $this->fmt(now())]),
+            $this->xmlRow([]),
+            $this->xmlRow(['No', 'Judul Survei', 'Tema', 'Sasaran', 'Periode', 'Status', 'Mahasiswa Terdaftar', 'Sudah Mengisi', 'Belum Mengisi', 'Persentase (%)'], 'Header'),
+        ];
+
+        $surveys = Survey::with('questions:id,survey_id,bagian')->latest()->get();
+        foreach ($surveys as $i => $s) {
+            $mhsSudah = Respon::where('survey_id', $s->id)->whereNotNull('dikirim_at')
+                ->whereHas('user', fn ($q) => $q->where('role', 'mahasiswa'))->count();
+            $mhsTarget = $s->untuk === 'dosen' ? 0 : $totalMhs;
+            $mhsBelum = max(0, $mhsTarget - $mhsSudah);
+            $persen = $mhsTarget > 0 ? round(($mhsSudah / $mhsTarget) * 100, 1) : 0;
+            $tema = $s->questions->pluck('bagian')->filter()->unique()->implode(', ');
+
+            $rows[] = $this->xmlRow([
+                [$i + 1, 'Number', ''],
+                $s->judul,
+                $tema,
+                $s->untukLabel(),
+                $s->periode(),
+                $s->aktif ? 'Aktif' : 'Ditutup',
+                [$mhsTarget, 'Number', ''],
+                [$mhsSudah, 'Number', ''],
+                [$mhsBelum, 'Number', ''],
+                [$persen, 'Number', ''],
+            ]);
+        }
+
+        $xml = $this->excelWorkbook(['Rekap Partisipasi' => $rows]);
+        return response($xml, 200, [
+            'Content-Type' => 'application/vnd.ms-excel; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="rekap-partisipasi-sytik-' . now()->format('Ymd') . '.xls"',
+        ]);
+    }
+
     public function akun()
     {
         $users = User::whereIn('role', ['mahasiswa', 'dosen'])
@@ -126,7 +411,6 @@ class AdminController extends Controller
             ['kode' => 'NIM / NIP', 'nama' => 'Nama']);
         if ($v->fails()) return response()->json(['error' => $v->errors()->first()], 422);
 
-        // Tidak ada kata sandi: responden masuk dengan NIM/NIP + nama. Kolom password diisi acak.
         User::create(['name' => trim($r->nama), 'email' => strtolower($r->kode) . '@sytik.local',
             'password' => Hash::make(Str::random(40)), 'role' => $r->peran, 'identifier' => $r->kode]);
         return response()->json(['ok' => true]);
