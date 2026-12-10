@@ -1,4 +1,4 @@
-name: SyTIK
+name: SyTIK Deployment
 
 on:
   push:
@@ -7,11 +7,25 @@ on:
 
 jobs:
   deploy:
-    name: Upload via FTP
+    name: Build dan Upload via FTP
     runs-on: ubuntu-latest
     steps:
       - name: Ambil kode terbaru
         uses: actions/checkout@v6
+
+      - name: Siapkan PHP 8.4
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+
+      - name: Install dependency Laravel (production)
+        run: composer install --no-dev --optimize-autoloader --no-interaction
+
+      - name: Siapkan Node.js dan Build aset (jika ada)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install && npm run build --if-present
 
       - name: Sinkronisasi file ke InfinityFree
         uses: SamKirkland/FTP-Deploy-Action@v4.4.0
@@ -19,4 +33,10 @@ jobs:
           server: ftpupload.net
           username: if0_43382787
           password: vrPdHSaXoF7
-          server-dir: /htdocs/
+          server-dir: /surveytik.rf.gd/htdocs/
+          exclude: |
+            **/.git*
+            **/.github/**
+            **/node_modules/**
+            **/tests/**
+            .env
