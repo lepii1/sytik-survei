@@ -25,7 +25,7 @@ function App() {
         <div class="hero" style="position:relative;overflow:hidden;padding:0;display:flex;align-items:flex-end">
           <img
             src="/images/gedung_tik.jpeg"
-            alt="Kampus PNL"
+            alt="Kampus PNL DIMAS"
             style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"
           />
           <div style="position:relative;z-index:1;width:100%;padding:20px;background:linear-gradient(to top, rgba(20,14,46,.78), transparent)">
