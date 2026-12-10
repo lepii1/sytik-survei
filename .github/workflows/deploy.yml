@@ -1,0 +1,22 @@
+name: SyTIK
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  deploy:
+    name: Upload via FTP
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ambil kode terbaru
+        uses: actions/checkout@v6
+
+      - name: Sinkronisasi file ke InfinityFree
+        uses: SamKirkland/FTP-Deploy-Action@v4.4.0
+        with:
+          server: ftpupload.net
+          username: if0_43382787
+          password: vrPdHSaXoF7
+          server-dir: /htdocs/

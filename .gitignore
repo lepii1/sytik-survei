@@ -1,5 +1,4 @@
 *.log
-.github/workflows/deploy.yml
 .DS_Store
 .env
 .env.backup
