@@ -31,6 +31,19 @@ const PRESET = [
       { bagian: 'Fasilitas Prodi', teks: 'Masukan terkait perkuliahan atau fasilitas praktikum (opsional)', tipe: 'teks', opsi: '', wajib: false, untuk: 'mahasiswa' },
     ],
   },
+  {
+    label: 'Template Tempat & Lingkungan (Semua)',
+    judul: 'Survei Kenyamanan Tempat & Lingkungan Kampus',
+    deskripsi: 'Penilaian kenyamanan ruang belajar, ruang dosen, dan fasilitas umum kampus bagi mahasiswa serta dosen.',
+    untuk: 'semua',
+    qs: [
+      { bagian: 'Ruang Kelas & Aktivitas Akademik', teks: 'Pencahayaan, suhu ruangan, dan kenyamanan tempat duduk di gedung perkuliahan memadai.', tipe: 'skala', opsi: '', wajib: true, untuk: 'semua' },
+      { bagian: 'Ruang Kelas & Aktivitas Akademik', teks: 'Area diskusi dan tempat belajar mandiri mahasiswa mudah diakses dan nyaman.', tipe: 'skala', opsi: '', wajib: true, untuk: 'mahasiswa' },
+      { bagian: 'Ruang Kelas & Aktivitas Akademik', teks: 'Ruang kerja dan ruang bimbingan dosen mendukung aktivitas akademik dengan baik.', tipe: 'skala', opsi: '', wajib: true, untuk: 'dosen' },
+      { bagian: 'Fasilitas Umum & Lingkungan', teks: 'Kebersihan toilet, mushalla, dan area parkir di sekitar jurusan terjaga dengan baik.', tipe: 'skala', opsi: '', wajib: true, untuk: 'semua' },
+      { bagian: 'Masukan Lokasi', teks: 'Saran penataan ruang atau lokasi kampus yang perlu diperbaiki (opsional)', tipe: 'teks', opsi: '', wajib: false, untuk: 'semua' },
+    ],
+  },
 ];
 
 function App() {

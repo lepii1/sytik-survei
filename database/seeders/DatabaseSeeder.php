@@ -116,6 +116,26 @@ class DatabaseSeeder extends Seeder
                     ['Fasilitas Prodi', 'teks', 'Fasilitas atau kebutuhan praktikum apa yang Anda harapkan tersedia di Prodi? (opsional)', 0, 'mahasiswa'],
                 ],
             ],
+            [
+                'judul' => 'Survei Kenyamanan Tempat & Lingkungan Kampus JTIK',
+                'untuk' => 'semua',
+                'deskripsi' => 'Evaluasi kenyamanan ruang kelas, ruang kerja dosen, area diskusi mahasiswa, serta fasilitas umum di lingkungan Jurusan Teknologi Informasi dan Komputer.',
+                'mulai' => now()->subDays(1),
+                'batas' => now()->addDays(30),
+                'pertanyaan' => [
+                    // Tema 1: Ruang Kelas & Ruang Aktivitas Akademik
+                    ['Ruang Kelas & Aktivitas Akademik', 'skala', 'Tata letak, pencahayaan, dan sirkulasi udara di ruang kelas/gedung JTIK terasa nyaman.', 1, 'semua'],
+                    ['Ruang Kelas & Aktivitas Akademik', 'skala', 'Ketersediaan tempat duduk, meja, dan stopkontak di area belajar/koridor mahasiswa memadai.', 1, 'mahasiswa'],
+                    ['Ruang Kelas & Aktivitas Akademik', 'skala', 'Ruang kerja dosen nyaman, tenang, dan mendukung persiapan perkuliahan maupun bimbingan.', 1, 'dosen'],
+                    // Tema 2: Fasilitas Umum & Lingkungan Kampus
+                    ['Fasilitas Umum & Lingkungan Kampus', 'skala', 'Kebersihan dan kenyamanan mushalla, toilet, serta selasar gedung terjaga dengan baik.', 1, 'semua'],
+                    ['Fasilitas Umum & Lingkungan Kampus', 'skala', 'Area parkir kendaraan di sekitar gedung JTIK tertata rapi, aman, dan mudah diakses.', 1, 'semua'],
+                    ['Fasilitas Umum & Lingkungan Kampus', 'skala', 'Ketersediaan tempat sampah dan penghijauan di lingkungan kampus sudah memadai.', 1, 'semua'],
+                    // Tema 3: Penilaian Area & Masukan
+                    ['Penilaian Area & Masukan', 'pilihan', 'Tempat mana yang paling sering Anda gunakan di luar jam perkuliahan?', 1, 'semua', ['Ruang laboratorium', 'area diskusi', 'Ruang dosen / ruang baca', 'Mushalla & area kantin']],
+                    ['Penilaian Area & Masukan', 'teks', 'Sebutkan lokasi atau ruangan tertentu yang perlu segera dibenahi (opsional)', 0, 'semua'],
+                ],
+            ],
         ];
 
         foreach ($daftarSurvei as $item) {
