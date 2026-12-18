@@ -451,7 +451,7 @@ function App() {
                   <div style="margin-top:4px;display:flex;gap:6px;flex-wrap:wrap">
                     <${Badge}>Skala 1–5<//>
                     <${Badge}>Target: ${q.untuk}<//>
-                    <small class="mu">${q.qTot} jawaban</small>
+                    <small class="mu">${q.qTot} Answer</small>
                   </div>
                 </div>
                 <span style=${'padding:4px 10px;border-radius:999px;font-size:12px;font-weight:800;white-space:nowrap;background:' + pr.bg + ';color:' + pr.color + ';border:1px solid ' + pr.bd}>
