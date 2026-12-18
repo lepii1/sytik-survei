@@ -35,6 +35,8 @@ jobs:
           password: vrPdHSaXoF7
           server-dir: /surveytik.rf.gd/htdocs/
           exclude: |
+            .git/**
+            **/.git/**
             **/.git*
             **/.github/**
             **/node_modules/**
