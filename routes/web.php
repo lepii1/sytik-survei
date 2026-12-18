@@ -29,6 +29,7 @@ Route::middleware(Peran::class . ':mahasiswa,dosen')->group(function () {
 // Admin
 Route::middleware(Peran::class . ':admin')->prefix('admin')->group(function () {
     Route::get('/', [A::class, 'dashboard']);
+    Route::get('/laporan', [A::class, 'laporan']);
     Route::get('/survei/buat', [A::class, 'buat']);
     Route::post('/survei', [A::class, 'simpan']);
     Route::get('/survei/{id}/edit', [A::class, 'edit']);

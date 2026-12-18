@@ -23,84 +23,157 @@ class AdminController extends Controller
 
     private function fmt($d, $f = 'd M Y, H.i') { return $d->copy()->locale('id')->translatedFormat($f); }
 
-    public function dashboard()
+public function dashboard()
     {
         $totalMhs = User::where('role', 'mahasiswa')->count();
         $totalDosen = User::where('role', 'dosen')->count();
 
-        $semuaRespon = Respon::whereNotNull('dikirim_at')
-            ->with('user:id,role')
-            ->get(['id', 'survey_id', 'user_id', 'jawaban'])
-            ->groupBy('survey_id');
-
-        $surveys = Survey::with('questions:id,survey_id,bagian,tipe')
+        $surveys = Survey::with('questions:id,survey_id,bagian')
             ->withCount(['questions', 'responses as terkirim' => fn ($q) => $q->whereNotNull('dikirim_at')])
-            ->latest()->get()->map(function ($s) use ($totalMhs, $totalDosen, $semuaRespon) {
-                $respsSurvei = $semuaRespon->get($s->id, collect());
-
-                $mhsSudah = $respsSurvei
-                    ->filter(fn ($r) => $r->user?->role === 'mahasiswa')
-                    ->count();
-
-                $mhsTarget = $s->untuk === 'dosen' ? 0 : $totalMhs;
-                $mhsBelum = max(0, $mhsTarget - $mhsSudah);
-                $persenMhs = $mhsTarget > 0 ? round(($mhsSudah / $mhsTarget) * 100, 1) : 0;
-
-                $tema = $s->questions->pluck('bagian')->filter()->unique()->values();
-
-                // Rekap jawaban skala (1-5) untuk grafik bulat bertingkat
-                $skalaQs = $s->questions->where('tipe', 'skala');
-                $bucket = [];
-                foreach ($respsSurvei as $resp) {
-                    $role = $resp->user?->role ?? 'lainnya';
-                    $ans = is_array($resp->jawaban) ? $resp->jawaban : (array) ($resp->jawaban ?? []);
-                    foreach ($skalaQs as $q) {
-                        $raw = $ans[$q->id] ?? $ans[(string) $q->id] ?? null;
-                        if (is_numeric($raw)) {
-                            $skor = (int) round((float) $raw);
-                            if ($skor >= 1 && $skor <= 5) {
-                                $bagian = $q->bagian ?: 'Umum';
-                                $bucket[$bagian][$role][$skor] = ($bucket[$bagian][$role][$skor] ?? 0) + 1;
-                            }
-                        }
-                    }
-                }
-
-                $kepuasan = [];
-                foreach ($bucket as $bagian => $peranList) {
-                    foreach ($peranList as $role => $skorList) {
-                        foreach ($skorList as $skor => $jml) {
-                            $kepuasan[] = [
-                                'bagian' => (string) $bagian,
-                                'peran' => (string) $role,
-                                'skor' => (int) $skor,
-                                'jumlah' => (int) $jml,
-                            ];
-                        }
-                    }
-                }
-
+            ->latest()->get()->map(function ($s) {
                 return [
                     'id' => $s->id,
                     'judul' => $s->judul,
                     'periode' => $s->periode(),
                     'untuk' => $s->untukLabel(),
-                    'untukKode' => $s->untuk,
                     'aktif' => $s->aktif,
                     'pertanyaan' => $s->questions_count,
                     'terkirim' => $s->terkirim,
-                    'tema' => $tema,
-                    'mhsTarget' => $mhsTarget,
-                    'mhsSudah' => $mhsSudah,
-                    'mhsBelum' => $mhsBelum,
-                    'persenMhs' => $persenMhs,
-                    'dosenTotal' => $totalDosen,
-                    'kepuasan' => $kepuasan,
+                    'tema' => $s->questions->pluck('bagian')->filter()->unique()->values(),
                 ];
             });
 
         return view('admin.dashboard', ['data' => [
             'user' => $this->profil(),
+            'surveys' => $surveys,
+            'stat' => [
+                'survei' => $surveys->count(),
+                'mahasiswa' => $totalMhs,
+                'dosen' => $totalDosen,
+                'terkirim' => Respon::whereNotNull('dikirim_at')->count(),
+            ],
+        ]]);
+    }
+
+    public function laporan(Request $r)
+    {
+        $totalMhs = User::where('role', 'mahasiswa')->count();
+        $totalDosen = User::where('role', 'dosen')->count();
+
+        $semuaRespon = Respon::whereNotNull('dikirim_at')
+            ->with('user:id,name,role')
+            ->orderByDesc('dikirim_at')
+            ->get(['id', 'survey_id', 'user_id', 'jawaban', 'dikirim_at'])
+            ->groupBy('survey_id');
+
+        $surveys = Survey::with(['questions' => fn ($q) => $q->orderBy('urutan')])
+            ->latest()->get()->map(function ($s) use ($totalMhs, $totalDosen, $semuaRespon) {
+                $respsSurvei = $semuaRespon->get($s->id, collect());
+
+                $mhsSudah = $respsSurvei->filter(fn ($x) => $x->user?->role === 'mahasiswa')->count();
+                $dosenSudah = $respsSurvei->filter(fn ($x) => $x->user?->role === 'dosen')->count();
+
+                $mhsTarget = $s->untuk === 'dosen' ? 0 : $totalMhs;
+                $dosenTarget = $s->untuk === 'mahasiswa' ? 0 : $totalDosen;
+                $totalTarget = $mhsTarget + $dosenTarget;
+                $totalSudah = ($s->untuk === 'dosen' ? 0 : $mhsSudah) + ($s->untuk === 'mahasiswa' ? 0 : $dosenSudah);
+
+                $pertanyaan = $s->questions->map(function ($q) use ($respsSurvei) {
+                    $skala = [
+                        'mahasiswa' => [1 => 0, 2 => 0, 3 => 0, 4 => 0, 5 => 0],
+                        'dosen' => [1 => 0, 2 => 0, 3 => 0, 4 => 0, 5 => 0],
+                    ];
+                    $pilihan = ['mahasiswa' => [], 'dosen' => []];
+                    $teks = [];
+
+                    foreach ($respsSurvei as $resp) {
+                        $role = $resp->user?->role;
+                        if (!in_array($role, ['mahasiswa', 'dosen'], true)) continue;
+
+                        $ans = is_array($resp->jawaban) ? $resp->jawaban : (array) ($resp->jawaban ?? []);
+                        $raw = $ans[$q->id] ?? $ans[(string) $q->id] ?? null;
+                        if ($raw === null || $raw === '') continue;
+
+                        if ($q->tipe === 'skala' && is_numeric($raw)) {
+                            $sk = (int) round((float) $raw);
+                            if ($sk >= 1 && $sk <= 5) {
+                                $skala[$role][$sk]++;
+                            }
+                        } elseif ($q->tipe === 'pilihan') {
+                            $items = is_array($raw) ? $raw : [$raw];
+                            foreach ($items as $item) {
+                                $lbl = trim((string) $item);
+                                if ($lbl !== '') {
+                                    $pilihan[$role][$lbl] = ($pilihan[$role][$lbl] ?? 0) + 1;
+                                }
+                            }
+                        } elseif ($q->tipe === 'teks') {
+                            $isi = trim((string) (is_array($raw) ? implode(', ', $raw) : $raw));
+                            if ($isi !== '') {
+                                $teks[] = [
+                                    'peran' => $role,
+                                    'nama' => $resp->user?->name ?? 'Responden',
+                                    'waktu' => $resp->dikirim_at ? $this->fmt($resp->dikirim_at) : '-',
+                                    'isi' => $isi,
+                                ];
+                            }
+                        }
+                    }
+
+                    return [
+                        'id' => $q->id,
+                        'bagian' => $q->bagian ?: 'Umum',
+                        'urutan' => $q->urutan,
+                        'teks' => $q->teks,
+                        'tipe' => $q->tipe,
+                        'untuk' => $q->untuk,
+                        'opsi' => is_array($q->opsi) ? array_values($q->opsi) : [],
+                        'skala' => [
+                            'mahasiswa' => (object) $skala['mahasiswa'],
+                            'dosen' => (object) $skala['dosen'],
+                        ],
+                        'pilihan' => [
+                            'mahasiswa' => (object) $pilihan['mahasiswa'],
+                            'dosen' => (object) $pilihan['dosen'],
+                        ],
+                        'teksList' => $teks,
+                    ];
+                })->values();
+
+                return [
+                    'id' => $s->id,
+                    'judul' => $s->judul,
+                    'deskripsi' => $s->deskripsi ?? '',
+                    'periode' => $s->periode(),
+                    'untuk' => $s->untukLabel(),
+                    'untukKode' => $s->untuk,
+                    'aktif' => $s->aktif,
+                    'tema' => $s->questions->pluck('bagian')->filter()->unique()->values(),
+                    'mhsTarget' => $mhsTarget,
+                    'mhsSudah' => $mhsSudah,
+                    'mhsBelum' => max(0, $mhsTarget - $mhsSudah),
+                    'persenMhs' => $mhsTarget > 0 ? min(100, round(($mhsSudah / $mhsTarget) * 100, 1)) : 0,
+                    'dosenTarget' => $dosenTarget,
+                    'dosenSudah' => $dosenSudah,
+                    'dosenBelum' => max(0, $dosenTarget - $dosenSudah),
+                    'persenDosen' => $dosenTarget > 0 ? min(100, round(($dosenSudah / $dosenTarget) * 100, 1)) : 0,
+                    'totalTarget' => $totalTarget,
+                    'totalSudah' => $totalSudah,
+                    'totalBelum' => max(0, $totalTarget - $totalSudah),
+                    'persenTotal' => $totalTarget > 0 ? min(100, round(($totalSudah / $totalTarget) * 100, 1)) : 0,
+                    'terkirim' => $respsSurvei->count(),
+                    'pertanyaan' => $pertanyaan,
+                ];
+            });
+
+        $pilihId = (string) $r->query('survei', 'semua');
+        if ($pilihId !== 'semua' && !$surveys->contains(fn ($s) => (string) $s['id'] === $pilihId)) {
+            $pilihId = 'semua';
+        }
+
+        return view('admin.laporan', ['data' => [
+            'user' => $this->profil(),
+            'pilihId' => $pilihId,
             'surveys' => $surveys,
             'stat' => [
                 'survei' => $surveys->count(),
