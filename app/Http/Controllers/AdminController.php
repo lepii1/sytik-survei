@@ -28,12 +28,18 @@ class AdminController extends Controller
         $totalMhs = User::where('role', 'mahasiswa')->count();
         $totalDosen = User::where('role', 'dosen')->count();
 
-        $surveys = Survey::with('questions:id,survey_id,bagian')
+        $semuaRespon = Respon::whereNotNull('dikirim_at')
+            ->with('user:id,role')
+            ->get(['id', 'survey_id', 'user_id', 'jawaban'])
+            ->groupBy('survey_id');
+
+        $surveys = Survey::with('questions:id,survey_id,bagian,tipe')
             ->withCount(['questions', 'responses as terkirim' => fn ($q) => $q->whereNotNull('dikirim_at')])
-            ->latest()->get()->map(function ($s) use ($totalMhs, $totalDosen) {
-                $mhsSudah = Respon::where('survey_id', $s->id)
-                    ->whereNotNull('dikirim_at')
-                    ->whereHas('user', fn ($q) => $q->where('role', 'mahasiswa'))
+            ->latest()->get()->map(function ($s) use ($totalMhs, $totalDosen, $semuaRespon) {
+                $respsSurvei = $semuaRespon->get($s->id, collect());
+
+                $mhsSudah = $respsSurvei
+                    ->filter(fn ($r) => $r->user?->role === 'mahasiswa')
                     ->count();
 
                 $mhsTarget = $s->untuk === 'dosen' ? 0 : $totalMhs;
@@ -41,6 +47,38 @@ class AdminController extends Controller
                 $persenMhs = $mhsTarget > 0 ? round(($mhsSudah / $mhsTarget) * 100, 1) : 0;
 
                 $tema = $s->questions->pluck('bagian')->filter()->unique()->values();
+
+                // Rekap jawaban skala (1-5) untuk grafik bulat bertingkat
+                $skalaQs = $s->questions->where('tipe', 'skala');
+                $bucket = [];
+                foreach ($respsSurvei as $resp) {
+                    $role = $resp->user?->role ?? 'lainnya';
+                    $ans = is_array($resp->jawaban) ? $resp->jawaban : (array) ($resp->jawaban ?? []);
+                    foreach ($skalaQs as $q) {
+                        $raw = $ans[$q->id] ?? $ans[(string) $q->id] ?? null;
+                        if (is_numeric($raw)) {
+                            $skor = (int) round((float) $raw);
+                            if ($skor >= 1 && $skor <= 5) {
+                                $bagian = $q->bagian ?: 'Umum';
+                                $bucket[$bagian][$role][$skor] = ($bucket[$bagian][$role][$skor] ?? 0) + 1;
+                            }
+                        }
+                    }
+                }
+
+                $kepuasan = [];
+                foreach ($bucket as $bagian => $peranList) {
+                    foreach ($peranList as $role => $skorList) {
+                        foreach ($skorList as $skor => $jml) {
+                            $kepuasan[] = [
+                                'bagian' => (string) $bagian,
+                                'peran' => (string) $role,
+                                'skor' => (int) $skor,
+                                'jumlah' => (int) $jml,
+                            ];
+                        }
+                    }
+                }
 
                 return [
                     'id' => $s->id,
@@ -57,6 +95,7 @@ class AdminController extends Controller
                     'mhsBelum' => $mhsBelum,
                     'persenMhs' => $persenMhs,
                     'dosenTotal' => $totalDosen,
+                    'kepuasan' => $kepuasan,
                 ];
             });
 
@@ -67,7 +106,7 @@ class AdminController extends Controller
                 'survei' => $surveys->count(),
                 'mahasiswa' => $totalMhs,
                 'dosen' => $totalDosen,
-                'terkirim' => Respon::whereNotNull('dikirim_at')->count(),
+                'terkirim' => $semuaRespon->flatten(1)->count(),
             ],
         ]]);
     }
